@@ -5,9 +5,9 @@ limpio de Mercari y se guardó en modelo.joblib. Lo que predice aquí es
 exactamente lo que se entrenó: mismas columnas, misma transformación log(1+precio).
 """
 import joblib
+import numpy as np
+import pandas as pd
 import streamlit as st
-
-import calculos
 
 # ======================= TEXTOS (cámbialos aquí) =======================
 TITULO = "Kampus+ · ¿A cuánto vender tu material usado?"
@@ -15,6 +15,8 @@ SUBTITULO = "Estimación de precio de reventa con un modelo de machine learning.
 BOTON = "Sugerir precio"
 AVISO = ("Modelo entrenado con anuncios de Mercari (EE. UU.). No incluye título ni descripción "
          "del producto, por eso el resultado es una guía aproximada.")
+TIPO_CAMBIO = 3.75      # S/ por US$ (referencial)
+MARGEN = 0.25           # el rango sugerido es ±25 % alrededor del precio estimado
 # =======================================================================
 
 st.set_page_config(page_title="Kampus+ · Precio sugerido", page_icon="🎓")
@@ -26,9 +28,24 @@ def cargar_modelo():
 
 
 paquete = cargar_modelo()
+modelo = paquete["modelo"]
+COLUMNAS = paquete["columnas"]       # columnas en el orden del entrenamiento
 campos = paquete["campos"]
 
 ESTADOS = {1: "1 · Nuevo / como nuevo", 2: "2 · Muy bueno", 3: "3 · Bueno", 4: "4 · Aceptable", 5: "5 · Con desgaste"}
+
+
+def armar_caso(categoria, estado, marca, envio_vendedor):
+    """Convierte lo que escribe el usuario en una fila con las columnas del entrenamiento."""
+    fila = pd.DataFrame([{
+        "categoria": categoria,
+        "estado": int(estado),
+        "marca": marca,
+        "envio_lo_paga_vendedor": int(envio_vendedor),
+    }])
+    codif = pd.get_dummies(fila, columns=["categoria", "marca"], dtype=int)
+    return codif.reindex(columns=COLUMNAS, fill_value=0)     # lo que falte se rellena con 0
+
 
 st.title(TITULO)
 st.caption(SUBTITULO)
@@ -42,11 +59,11 @@ with st.form("producto"):          # solo calcula al pulsar el botón
     enviar = st.form_submit_button(BOTON)
 
 if enviar:
-    caso = calculos.armar_caso(paquete, categoria, estado, marca, envio == "Yo (vendedor)")
-    precio = calculos.predecir_precio(paquete, caso)
-    minimo, maximo = calculos.rango(precio)
-    st.metric("Precio sugerido", f"US$ {precio:,.2f}  (≈ S/ {calculos.a_soles(precio):,.2f})")
+    caso = armar_caso(categoria, estado, marca, envio == "Yo (vendedor)")
+    precio = float(np.expm1(modelo.predict(caso)[0]))        # el modelo predice log(1+precio)
+    minimo, maximo = precio * (1 - MARGEN), precio * (1 + MARGEN)
+    st.metric("Precio sugerido", f"US$ {precio:,.2f}  (≈ S/ {precio * TIPO_CAMBIO:,.2f})")
     st.write(f"Rango recomendado: **US$ {minimo:,.2f} – {maximo:,.2f}**  "
-             f"(S/ {calculos.a_soles(minimo):,.2f} – {calculos.a_soles(maximo):,.2f})")
+             f"(S/ {minimo * TIPO_CAMBIO:,.2f} – {maximo * TIPO_CAMBIO:,.2f})")
 
 st.caption(AVISO)
